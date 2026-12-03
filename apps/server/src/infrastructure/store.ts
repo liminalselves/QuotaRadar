@@ -1,7 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { randomUUID } from 'node:crypto';
 import type { ApiKey, Channel, ChannelInput, KeyInput, KeyView, NotificationEvent, Provider, ProviderInput, Quota, RefreshTask, Settings, Snapshot } from '../../../../packages/shared/types.ts';
-import { channelDefaults, defaultSettings } from '../../../../packages/shared/types.ts';
+import { channelDefaults, defaultSettings, parseLogin, usesLogin } from '../../../../packages/shared/types.ts';
 import { add, compare, subtract } from '../../../../packages/shared/amount.ts';
 import { Vault, mask } from './vault.ts';
 
@@ -67,14 +67,17 @@ export class Store {
   saveKey(input: KeyInput, id?: string): ApiKey {
     const old = id ? this.key(id) : null;
     if (id && !old) throw new Error('Key 不存在');
-    if (!this.provider(input.providerId)) throw new Error('供应商不存在');
+    const provider = this.provider(input.providerId);
+    if (!provider) throw new Error('供应商不存在');
     const secret = input.secret?.trim() || (old ? this.secret(old.id) : '');
     if (!secret) throw new Error('请输入 Key');
+    const login = usesLogin(provider.adapter);
+    if (login && !parseLogin(secret)) throw new Error('该供应商用账号登录查询，请输入“用户名:密码”格式的凭据');
     if (this.hasSecret(input.providerId, secret, id)) throw new Error('该供应商已经有相同 Key');
     const { secret: _, ...safe } = input;
     const changed = Boolean(old && (secret !== this.secret(old.id) || old.providerId !== input.providerId));
     const item: ApiKey = { ...safe, id: id ?? randomUUID(), revision: old ? old.revision + (changed ? 1 : 0) : 1,
-      mask: mask(secret), createdAt: old?.createdAt ?? stamp() };
+      mask: mask(secret, login), createdAt: old?.createdAt ?? stamp() };
     this.db.prepare(`INSERT INTO api_keys VALUES(?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
       provider_id=excluded.provider_id, fingerprint=excluded.fingerprint, secret=excluded.secret, body=excluded.body`).run(
         item.id, item.providerId, this.vault.fingerprint(secret), this.vault.encrypt(secret), JSON.stringify(item));

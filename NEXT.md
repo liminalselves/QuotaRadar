@@ -40,6 +40,14 @@
 - vps 已切换到 v2.2.1，旧卷备份在 `/d/QuotaRadar/backup-20261101-v1.10.0`。驱动认证、桌面代理已实测通过。
 - 待用户操作：上游协议正文已变更，须在站内重新阅读并确认；QQ 登录态未保留，须重新扫码。之后验证回执超时是否消失、`/refresh` 和测试消息是否正常。
 
+## 新增查询类型（2026-12-03）
+
+- 新增 `newapi-account`、`tkeapi-token`、`tkeapi-wallet`、`aurora-points`；`npm run check` 通过（50 核心 + 24 集成、类型检查、构建）。
+- `tkeapi-wallet` 用“用户名:密码”登录后读钱包。TKEAPI 的 `tb_acct_` 账户密钥在用户控制台找不到入口，所以改走登录；开启两步验证的账号无法使用。会话令牌只在内存缓存（约 7 天有效，过期自动重登）；站点拒绝登录后 1 小时内不再自动重试，修改凭据立即重试。
+- 外部只读实测：用真实账号经 `tkeapi-wallet` 连查两次，只发 1 次登录请求，返回账号余额与累计消费；tiptotip 的 sk Key 经 `tkeapi-token` 为无限额度，只返回已用；pockgo 的 sk Key 经 `newapi-usage` 同为无限额度，经 `newapi-account` 被拒（sk Key 不能读账户）。
+- 艾罗拉 token 经 `aurora-points` 实测通过，返回积分与站点 `/api/points` 一致。
+- 未实测：pockgo 的 `nap_` 访问令牌有效，但创建时未勾选 `profile:read`，`/api/user/self` 返回 403，重新创建并勾选后才能验证 `newapi-account`。
+
 ## 未执行的外部验收
 
 - 未代用户扫码、接受驱动协议、启用消息平台或发送测试消息。

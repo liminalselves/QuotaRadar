@@ -54,6 +54,74 @@ test('上游 usage、无限额度和缺失字段', async () => {
   const partial = await queryQuota(provider('newapi-usage'), secret, async () => json({ data: { total_available: 0 } }));
   assert.equal(partial.total, null); assert.equal(partial.used, null); assert.equal(partial.remaining, '0');
 });
+test('New API 账户余额、TKEAPI 令牌、艾罗拉积分', async () => {
+  const fixed = (adapter: Provider['adapter']) => ({ ...provider(), ...providerDefaults(adapter), id: 'provider', baseUrl: 'https://example.invalid' });
+  const account = await queryQuota(fixed('newapi-account'), secret, async (url, init) => {
+    assert.equal(String(url), 'https://example.invalid/api/user/self'); assert.equal((init?.headers as any).Authorization, `Bearer ${secret}`);
+    return json({ success: true, data: { quota: 2500000, used_quota: 500000, status: 1 } });
+  });
+  assert.deepEqual([account.remaining, account.used, account.total, account.scope, account.unlimited], ['5', '1', '6', 'account', false]);
+  await assert.rejects(queryQuota(fixed('newapi-account'), secret, async () => json({ success: false, code: 'ACCESS_TOKEN_LEGACY_RETIRED' }, 401)), /nap_/);
+  const token = await queryQuota(fixed('tkeapi-token'), secret, async url => {
+    assert.equal(String(url), 'https://example.invalid/v1/balance');
+    return json({ remain_balance: 12.5, used_balance: 7.5, success: true, unlimited_quota: false });
+  });
+  assert.deepEqual([token.remaining, token.used, token.total, token.unit], ['12.5', '7.5', '20', 'CNY']);
+  const unlimited = await queryQuota(fixed('tkeapi-token'), secret, async () => json({ remain_balance: -1.0, used_balance: 12.345, success: true, unlimited_quota: true }));
+  assert.deepEqual([unlimited.unlimited, unlimited.remaining, unlimited.used, unlimited.total], [true, null, '12.345', null]);
+  const points = await queryQuota(fixed('aurora-points'), secret, async url => {
+    assert.equal(String(url), 'https://example.invalid/api/points'); return json({ points: 320, last_used_at: '2026-12-01T00:00:00Z' });
+  });
+  assert.deepEqual([points.remaining, points.unit], ['320', '积分']);
+  await assert.rejects(queryQuota(fixed('aurora-points'), secret, async () => json({ detail: '密匙无效' })), /points/);
+});
+test('TKEAPI 账号登录：取会话、复用、过期重登，余额含赠金和授信', async () => {
+  const wallet = (): Provider => ({ ...provider(), ...providerDefaults('tkeapi-wallet'), id: 'wallet', baseUrl: 'https://wallet.invalid' });
+  const login = 'tester:pass:word', calls: string[] = [];
+  let valid = 'session-1';
+  const site = async (url: URL | RequestInfo, init?: RequestInit) => {
+    const path = new URL(String(url)).pathname; calls.push(path);
+    if (path === '/api/v1/auth/login') {
+      assert.deepEqual(JSON.parse(String(init?.body)), { username: 'tester', password: 'pass:word', login_type: 'username' });
+      return json({ token: valid, user: {} });
+    }
+    if ((init?.headers as any).Authorization !== `Bearer ${valid}`) return json({ error: { code: '401' } }, 401);
+    return json({ balance: 1.25, gift_balance: 0.5, credit_limit: 0, total_consumption: 33.4 });
+  };
+  const first = await queryQuota(wallet(), login, site);
+  assert.deepEqual([first.remaining, first.used, first.scope, first.unit], ['1.75', '33.4', 'account', 'CNY']);
+  assert.deepEqual(calls, ['/api/v1/auth/login', '/api/v1/user/wallet']);
+  await queryQuota(wallet(), login, site);
+  assert.deepEqual(calls.slice(2), ['/api/v1/user/wallet']);
+  valid = 'session-2';
+  await queryQuota(wallet(), login, site);
+  assert.deepEqual(calls.slice(3), ['/api/v1/user/wallet', '/api/v1/auth/login', '/api/v1/user/wallet']);
+  const negative = await queryQuota({ ...wallet(), baseUrl: 'https://negative.invalid' }, login, async url =>
+    String(url).endsWith('/login') ? json({ token: 't' }) : json({ balance: -2, gift_balance: 5, credit_limit: -1, total_consumption: 1 }));
+  assert.deepEqual([negative.remaining, negative.status], ['3', '现金余额为负']);
+});
+test('TKEAPI 账号被站点拒绝后暂停自动重试，改凭据立即重试', async () => {
+  const wallet = (): Provider => ({ ...provider(), ...providerDefaults('tkeapi-wallet'), id: 'wallet', baseUrl: 'https://reject.invalid' });
+  let logins = 0;
+  const reject = async () => { logins++; return json({ error: { code: '401' } }, 401); };
+  await assert.rejects(queryQuota(wallet(), 'tester:wrong', reject), e => e instanceof QuotaError && e.kind === 'unauthorized' && /登录被站点拒绝/.test(e.message));
+  await assert.rejects(queryQuota(wallet(), 'tester:wrong', reject), /后再试/);
+  assert.equal(logins, 1);
+  await assert.rejects(queryQuota(wallet(), 'tester:changed', reject), /登录被站点拒绝/);
+  assert.equal(logins, 2);
+  await assert.rejects(queryQuota(wallet(), 'tester:totp', async () => json({ require_totp: true, totp_ticket: 'ticket' })), /两步验证/);
+  await assert.rejects(queryQuota(wallet(), 'no-colon', async () => { throw new Error('不应发起请求'); }), /用户名:密码/);
+});
+test('账号登录凭据：掩码不含密码，保存时校验格式', () => {
+  const store = new Store(':memory:', new Vault(undefined, randomBytes(32)));
+  const p = store.saveProvider({ ...providerDefaults('tkeapi-wallet'), name: '账号站点', baseUrl: 'https://wallet.invalid' });
+  const input: KeyInput = { providerId: p.id, name: '账号', secret: 'tester:s3cret-pass', enabled: true, tags: [], threshold: null, aggregation: 'excluded', balanceGroup: '' };
+  const saved = store.saveKey(input);
+  assert.equal(saved.mask, 'tester:****'); assert.equal(JSON.stringify(saved).includes('s3cret'), false);
+  assert.equal(store.secret(saved.id), 'tester:s3cret-pass');
+  assert.throws(() => store.saveKey({ ...input, name: '坏格式', secret: 'sk-without-colon' }), /用户名:密码/);
+  store.close();
+});
 test('Billing 分转美元且默认估算，查询日期可追溯', async () => {
   let calls = 0;
   const result = await queryQuota(provider('openai-billing'), secret, async url => {

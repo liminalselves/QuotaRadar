@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import type { ReactNode } from 'react';
 import type { AdapterType, Channel, ChannelInput, KeyInput, KeyView, Provider, ProviderInput, Settings } from '../../../../packages/shared/types.ts';
-import { adapterNames, providerDefaults } from '../../../../packages/shared/types.ts';
+import { adapterNames, defaultQuotaPaths, providerDefaults, usesLogin } from '../../../../packages/shared/types.ts';
 import { Button, Check, Field, Badge, SecretInput, Switch } from './ui.tsx';
 import type { Tone } from './ui.tsx';
 import { api } from '../api.ts';
@@ -19,11 +19,23 @@ const presets = [
   { name: '鱼汤', baseUrl: 'https://api-666.cc', adapter: 'openai-billing' },
   { name: 'APIFast', baseUrl: 'https://api.apifast.tech', adapter: 'openai-billing' },
   { name: 'TTK', baseUrl: 'https://ai.ttk.life', adapter: 'newapi-cx' },
+  { name: 'PockGo', baseUrl: 'https://newapi.pockgo.com', adapter: 'newapi-account', unit: 'CNY' },
+  { name: 'TipToTip', baseUrl: 'https://ai.tiptotip.cn', adapter: 'tkeapi-token' },
+  { name: 'TipToTip 账号', baseUrl: 'https://ai.tiptotip.cn', adapter: 'tkeapi-wallet' },
+  { name: '艾罗拉', baseUrl: 'https://love.auroralove.cc', adapter: 'aurora-points' },
 ] as const;
 const adapterHints: Record<AdapterType, string> = {
   'openai-billing': '兼容 OpenAI 的 /v1/dashboard/billing 接口，按查询窗口估算余额。',
   'newapi-cx': 'New API 站点的令牌查询页（/api/token/cx），返回准确余额和有效期。',
   'newapi-usage': 'New API 上游的令牌用量接口（/api/usage/token/）。',
+  'newapi-account': 'New API 账户钱包余额（/api/user/self）。Key 填安全设置里的访问令牌（nap_ 开头，勾选 profile:read），不是 sk- Key。',
+  'tkeapi-token': 'TKEAPI 站点的令牌余额（/v1/balance），直接使用 sk- Key；无限额度令牌只显示已用。',
+  'tkeapi-wallet': 'TKEAPI 站点的账号钱包余额。凭据填“用户名:密码”，由服务器登录后读取；不支持开启两步验证的账号。',
+  'aurora-points': '艾罗拉生图站的令牌积分（/api/points），Key 填生图 token。',
+};
+const adapterDefaults = (adapter: AdapterType) => {
+  const { unit, unitsPerDollar, scope } = providerDefaults(adapter);
+  return { adapter, unit, unitsPerDollar, scope, paths: {} };
 };
 export function ProviderForm({ initial, save, cancel }: { initial?: ProviderInput; save: (input: ProviderInput) => Promise<void>; cancel: () => void }) {
   const [value, set] = useState<ProviderInput>(initial ?? providerDefaults());
@@ -37,10 +49,10 @@ export function ProviderForm({ initial, save, cancel }: { initial?: ProviderInpu
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || Object.values(parsed).some(v => typeof v !== 'string')) throw new Error('附加请求头必须是值为字符串的 JSON 对象');
     await save({ ...value, name: value.name.trim(), baseUrl: value.baseUrl.trim(), headers: parsed as Record<string, string> });
   }); }}>
-    {!initial && <div className="presets"><span>常用站点</span>{presets.map(p => <button key={p.name} type="button" className={value.baseUrl === p.baseUrl ? 'chip active' : 'chip'} onClick={() => patch({ ...p, paths: {}, unit: 'USD' })}>{p.name}</button>)}</div>}
+    {!initial && <div className="presets"><span>常用站点</span>{presets.map(p => <button key={p.name} type="button" className={value.baseUrl === p.baseUrl && value.adapter === p.adapter ? 'chip active' : 'chip'} onClick={() => patch({ ...adapterDefaults(p.adapter), ...p })}>{p.name}</button>)}</div>}
     <div className="form-grid">
       <Field label="名称"><input required maxLength={100} value={value.name} placeholder="例如：工作主站" onChange={e => patch({ name: e.target.value })} /></Field>
-      <Field label="查询类型"><select value={value.adapter} onChange={e => patch({ adapter: e.target.value as AdapterType, paths: {}, unit: 'USD' })}>{Object.entries(adapterNames).map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select></Field>
+      <Field label="查询类型"><select value={value.adapter} onChange={e => patch(adapterDefaults(e.target.value as AdapterType))}>{Object.entries(adapterNames).map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select></Field>
       <Field wide label="站点地址" hint={adapterHints[value.adapter]}><input type="url" required value={value.baseUrl} placeholder="https://api.example.com" onChange={e => patch({ baseUrl: e.target.value })} /></Field>
       <Field label="余额归属" hint="选“暂不确定”时不计入总额。"><select value={value.scope} onChange={e => patch({ scope: e.target.value as ProviderInput['scope'] })}><option value="unknown">暂不确定</option><option value="token">每个 Key 独立配额</option><option value="account">整个账户共用余额</option></select></Field>
       {!billing && <Field label="显示单位"><input required maxLength={12} value={value.unit} onChange={e => patch({ unit: e.target.value })} /></Field>}
@@ -48,7 +60,7 @@ export function ProviderForm({ initial, save, cancel }: { initial?: ProviderInpu
     {billing && <Check label="已确认查询窗口内的用量就是全部用量" checked={value.billingWindowConfirmed} onChange={v => patch({ billingWindowConfirmed: v })} hint="不勾选时余额标为“估算”，不计入总额。" />}
     <details className="advanced"><summary>高级设置</summary><div className="form-grid">
       {!billing ? <><Field label="内部单位换算" hint="多少内部单位等于 1 个显示单位。New API 默认 500000。"><input required value={value.unitsPerDollar} onChange={e => patch({ unitsPerDollar: e.target.value })} /></Field>
-        <Field label="查询路径"><input value={value.paths.quota ?? ''} placeholder={value.adapter === 'newapi-cx' ? '/api/token/cx' : '/api/usage/token/'} onChange={e => patch({ paths: e.target.value ? { quota: e.target.value } : {} })} /></Field></>
+        <Field label="查询路径"><input value={value.paths.quota ?? ''} placeholder={defaultQuotaPaths[value.adapter as Exclude<AdapterType, 'openai-billing'>]} onChange={e => patch({ paths: e.target.value ? { quota: e.target.value } : {} })} /></Field></>
         : <><Field label="查询窗口（天）"><input required type="number" min={1} max={3660} value={value.windowDays} onChange={e => patch({ windowDays: Number(e.target.value) })} /></Field>
           <Field label="总额度路径"><input value={value.paths.subscription ?? ''} placeholder="/v1/dashboard/billing/subscription" onChange={e => patch({ paths: { ...value.paths, subscription: e.target.value || undefined } })} /></Field>
           <Field label="用量路径"><input value={value.paths.usage ?? ''} placeholder="/v1/dashboard/billing/usage" onChange={e => patch({ paths: { ...value.paths, usage: e.target.value || undefined } })} /></Field></>}
@@ -65,10 +77,11 @@ export function KeyForm({ initial, providers, providerId, save, cancel }: { init
   const [tags, setTags] = useState(value.tags.join(', ')), submit = useSubmit();
   const patch = (change: Partial<KeyInput>) => set(old => ({ ...old, ...change }));
   const tagList = [...new Set(tags.split(/[,，]/).map(v => v.trim()).filter(Boolean))];
+  const login = usesLogin(providers.find(p => p.id === value.providerId)?.adapter ?? 'openai-billing'), credential = login ? '账号凭据' : 'Key';
   return <form onSubmit={e => { e.preventDefault(); void submit.run(() => save({ ...value, tags: tagList, threshold: value.threshold?.trim() || null, secret: value.secret?.trim() || undefined })); }}><div className="form-grid">
     <Field label="别名"><input autoFocus required maxLength={100} value={value.name} placeholder="例如：日常主用" onChange={e => patch({ name: e.target.value })} /></Field>
     <Field label="供应商"><select required value={value.providerId} onChange={e => patch({ providerId: e.target.value })}>{providers.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select></Field>
-    <Field wide label={initial ? '替换 Key' : 'API Key'} hint={initial ? `当前 ${initial.mask}，留空保留。` : '加密保存在服务器，界面和 Bot 只显示掩码。'}><SecretInput label="Key" required={!initial} value={value.secret ?? ''} placeholder={initial ? '留空保留当前 Key' : 'sk-...'} onChange={secret => patch({ secret })} /></Field>
+    <Field wide label={initial ? `替换${credential}` : login ? credential : 'API Key'} hint={initial ? `当前 ${initial.mask}，留空保留。` : login ? '格式“用户名:密码”，加密保存在服务器，界面和 Bot 只显示用户名。' : '加密保存在服务器，界面和 Bot 只显示掩码。'}><SecretInput label={credential} required={!initial} value={value.secret ?? ''} placeholder={initial ? `留空保留当前${credential}` : login ? '用户名:密码' : 'sk-...'} onChange={secret => patch({ secret })} /></Field>
   </div>
     <details className="advanced" open={Boolean(initial && (initial.threshold || initial.tags.length || initial.aggregation !== 'excluded'))}><summary>提醒与汇总</summary><div className="form-grid">
       <Field label="低额度阈值" hint="留空使用设置里的默认值。"><input value={value.threshold ?? ''} inputMode="decimal" placeholder="使用默认值" onChange={e => patch({ threshold: e.target.value || null })} /></Field>
@@ -89,12 +102,13 @@ export function ImportForm({ providers, done, cancel, providerId }: { providers:
     return split > 0 ? { name: line.slice(0, split).trim(), secret: line.slice(split + 1).trim() } : { name: `${prefix.trim() || 'Key'} ${index + 1}`, secret: line };
   }) });
   const fresh = preview?.rows.filter(r => !r.duplicate).length ?? 0;
+  const login = usesLogin(providers.find(p => p.id === selected)?.adapter ?? 'openai-billing');
   return <form onSubmit={e => { e.preventDefault(); void submit.run(async () => {
     if (!preview) setPreview(await api<Preview>('/keys/import', 'POST', { ...payload(), preview: true }));
     else { const result = await api<Preview>('/keys/import', 'POST', { ...payload(), preview: false }); await done(result.added); }
   }); }}><div className="form-grid"><Field label="供应商"><select value={selected} onChange={e => { setSelected(e.target.value); setPreview(null); }}>{providers.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select></Field>
     <Field label="默认别名前缀"><input maxLength={80} value={prefix} onChange={e => { setPrefix(e.target.value); setPreview(null); }} /></Field></div>
-    <Field label="Key 列表" hint="每行一个，可写成“别名 | Key”，也可直接粘贴表格两列。最多 500 行。"><textarea autoComplete="off" spellCheck={false} required rows={7} value={text} onChange={e => { setText(e.target.value); setPreview(null); }} placeholder={'日常主用 | sk-...\n备用 | sk-...'} className="mono" /></Field>
+    <Field label="Key 列表" hint={login ? '每行一个“别名 | 用户名:密码”，密码含 | 时必须写别名。最多 500 行。' : '每行一个，可写成“别名 | Key”，也可直接粘贴表格两列。最多 500 行。'}><textarea autoComplete="off" spellCheck={false} required rows={7} value={text} onChange={e => { setText(e.target.value); setPreview(null); }} placeholder={login ? '主账号 | 用户名:密码' : '日常主用 | sk-...\n备用 | sk-...'} className="mono" /></Field>
     {preview && <div className="import-preview"><p><CheckCircle2 size={16} />{fresh} 个新 Key{preview.rows.length > fresh && `，${preview.rows.length - fresh} 个重复将跳过`}</p>{preview.rows.map(row => <div key={row.index}><span>{row.name}</span><code>{row.mask}</code><Badge tone={row.duplicate ? 'amber' : 'green'}>{row.duplicate ? '重复' : '新增'}</Badge></div>)}</div>}
     <FormError error={submit.error} /><Actions busy={submit.busy} cancel={cancel}>{preview ? `导入 ${fresh} 个并查询` : '检查'}</Actions></form>;
 }

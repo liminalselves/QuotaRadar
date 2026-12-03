@@ -28,4 +28,8 @@ export class Vault {
   }
   fingerprint(value: string): string { return createHmac('sha256', this.key).update(value).digest('hex'); }
 }
-export function mask(value: string): string { return value.length > 16 ? `${value.slice(0, 12)}****${value.slice(-4)}` : '****'; }
+// A "username:password" credential shows only the username; the generic mask would expose password characters.
+export function mask(value: string, login = false): string {
+  if (login) { const split = value.indexOf(':'); return split > 0 ? `${value.slice(0, split)}:****` : '****'; }
+  return value.length > 16 ? `${value.slice(0, 12)}****${value.slice(-4)}` : '****';
+}

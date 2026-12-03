@@ -40,6 +40,19 @@ test('API 真实路由：供应商、批量预览、Key、刷新、历史、删�
     await app.inject({ method: 'DELETE', url: `/api/providers/${provider.id}` }); assert.equal((await app.inject('/api/state')).json().keys.length, 0);
   } finally { await context.close(); }
 });
+test('账号登录类型：导入预览只显示用户名，格式错误整批拒绝', async () => {
+  const context = setup(); const { app } = context;
+  try {
+    const provider = (await app.inject({ method: 'POST', url: '/api/providers', payload: { ...providerDefaults('tkeapi-wallet'), name: '账号站点', baseUrl: 'https://example.invalid' } })).json();
+    const rows = (secrets: string[]) => ({ providerId: provider.id, preview: true, rows: secrets.map((secret, i) => ({ name: `账号${i}`, secret })) });
+    const preview = await app.inject({ method: 'POST', url: '/api/keys/import', payload: rows(['tester:s3cret-pass']) });
+    assert.equal(preview.statusCode, 200); assert.equal(preview.json().rows[0].mask, 'tester:****'); assert.equal(preview.body.includes('s3cret'), false);
+    const bad = await app.inject({ method: 'POST', url: '/api/keys/import', payload: rows(['tester:s3cret-pass', 'sk-no-colon']) });
+    assert.equal(bad.statusCode, 400); assert.match(bad.json().error, /第 2 行.*用户名:密码/);
+    const single = await app.inject({ method: 'POST', url: '/api/keys', payload: { providerId: provider.id, name: '坏', secret: 'sk-no-colon', enabled: true, tags: [], threshold: null, aggregation: 'excluded', balanceGroup: '' } });
+    assert.equal(single.statusCode, 400); assert.match(single.json().error, /用户名:密码/);
+  } finally { await context.close(); }
+});
 test('管理员登录、错误口令、同源校验和字段校验', async () => {
   const context = setup('test-admin-password'); const { app } = context;
   try {

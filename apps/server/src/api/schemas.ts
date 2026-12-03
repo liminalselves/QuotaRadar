@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { compare } from '../../../../packages/shared/amount.ts';
+import { adapterIds } from '../../../../packages/shared/types.ts';
 z.config(z.locales.zhCN());
 export const fieldLabels: Record<string, string> = {
   name: '名称', baseUrl: '站点 URL', adapter: '查询类型', unit: '显示单位', unitsPerDollar: '单位换算', timeoutMs: '请求超时', windowDays: '查询窗口',
@@ -13,7 +14,7 @@ const positive = amount.refine(n => { try { return compare(n, '0') > 0; } catch 
 const url = z.string().url().refine(text => { const u = new URL(text); return ['http:', 'https:'].includes(u.protocol) && !u.username && !u.password && !u.search && !u.hash; }, '请输入无凭据、查询参数的 HTTP(S) 地址');
 const path = z.string().max(500).refine(p => p.startsWith('/') && !p.startsWith('//') && !p.includes('://') && !p.includes('#'), '请输入站点内以 / 开头的路径');
 export const providerSchema = z.object({
-  name: z.string().trim().min(1).max(100), baseUrl: url, adapter: z.enum(['openai-billing', 'newapi-cx', 'newapi-usage']),
+  name: z.string().trim().min(1).max(100), baseUrl: url, adapter: z.enum(adapterIds),
   enabled: z.boolean(), unit: z.string().trim().min(1).max(12), unitsPerDollar: positive,
   timeoutMs: z.number().int().min(1000).max(60000), windowDays: z.number().int().min(1).max(3660),
   billingWindowConfirmed: z.boolean(), scope: z.enum(['unknown', 'token', 'account']),

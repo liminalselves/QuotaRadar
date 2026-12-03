@@ -132,6 +132,14 @@ Compose 使用 Docker 内网中的 `http://snowluma:5099/` 和 `http://snowluma:
 | `openai-billing` | subscription / usage 两次 GET；用量美分转美元 |
 | `newapi-cx` | 站点扩展 `/api/token/cx`；body 传 token |
 | `newapi-usage` | 上游 `/api/usage/token/`；Bearer 鉴权 |
+| `newapi-account` | 账户钱包 `/api/user/self`；凭据是安全设置里的访问令牌（`nap_`，需 `profile:read`），sk- Key 会被拒绝 |
+| `tkeapi-token` | TKEAPI 站点 `/v1/balance`；sk- Key，金额已是显示单位 |
+| `tkeapi-wallet` | TKEAPI 账号钱包：用“用户名:密码”登录后读 `/api/v1/user/wallet`，余额含赠金与授信；不支持两步验证账号 |
+| `aurora-points` | 艾罗拉生图 `/api/points` 的 `points`；生图 token |
+
+无限额度的 sk- Key 只返回已用额度，不反映账户余额；要跟踪“随账户余额”的 Key，再为同一站点添加账户余额类型的供应商。
+
+`tkeapi-wallet` 的凭据格式是 `用户名:密码`（密码可含冒号），与其他凭据一样加密保存，界面和 Bot 只显示 `用户名:****`；批量导入时密码含 `|` 的行必须写别名。会话令牌只在内存里复用，过期自动重登；站点拒绝登录后 1 小时内不再自动重试，改凭据立即重试。
 
 高级选项包含请求路径、换算比例、超时和附加请求头。换算比例表示“多少内部单位等于一个显示单位”，修改显示单位名称不会自动换汇。Billing 结果默认标记估算；不要在未核对统计口径时勾选口径确认。详细规则统一见 [数据口径](docs/design.md#数据口径)。
 

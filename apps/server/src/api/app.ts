@@ -17,6 +17,7 @@ import { registerDriverRoutes } from './driver.ts';
 import type { DriverCredentials } from '../../../../packages/shared/driver-auth.ts';
 import type { DriverSettingsInput } from '../../../../packages/shared/driver.ts';
 import type { ApiKey } from '../../../../packages/shared/types.ts';
+import { parseLogin, usesLogin } from '../../../../packages/shared/types.ts';
 import { DeliveryError } from '../modules/delivery.ts';
 
 export function createApp(store: Store, refresh: RefreshService, platforms: MessagePlatforms, scheduler: Scheduler, options: { webRoot: string; password: string; driverCredentials?: DriverCredentials; driverConnection?: DriverSettingsInput }) {
@@ -89,11 +90,15 @@ export function createApp(store: Store, refresh: RefreshService, platforms: Mess
   app.delete<{ Params: { id: string } }>('/api/keys/:id', async request => { store.deleteKey(request.params.id); return { ok: true }; });
   app.post('/api/keys/import', async request => {
     const input = z.object({ providerId: z.string(), preview: z.boolean(), rows: z.array(z.object({ name: z.string().trim().min(1).max(100), secret: z.string().trim().min(1).max(4096) })).min(1).max(500) }).parse(request.body);
-    if (!store.provider(input.providerId)) throw new Error('供应商不存在');
+    const provider = store.provider(input.providerId);
+    if (!provider) throw new Error('供应商不存在');
+    const login = usesLogin(provider.adapter);
+    const bad = login ? input.rows.findIndex(row => !parseLogin(row.secret)) : -1;
+    if (bad >= 0) throw new Error(`第 ${bad + 1} 行格式不对：该供应商用账号登录查询，请输入“用户名:密码”`);
     const seen = new Set<string>();
     const result = input.rows.map((row, index) => {
       const duplicate = seen.has(row.secret) || store.hasSecret(input.providerId, row.secret); seen.add(row.secret);
-      return { index, name: row.name, mask: mask(row.secret), duplicate };
+      return { index, name: row.name, mask: mask(row.secret, login), duplicate };
     });
     if (input.preview) return { rows: result, added: 0 };
     const added = store.transaction(() => result.filter(row => !row.duplicate).map(row => store.saveKey({ providerId: input.providerId, name: row.name,
