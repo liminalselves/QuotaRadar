@@ -1,3 +1,5 @@
+import type { HostSettings } from './host.ts';
+
 export type AdapterType = 'openai-billing' | 'newapi-cx' | 'newapi-usage' | 'newapi-account' | 'tkeapi-token' | 'tkeapi-wallet' | 'aurora-points';
 export type Scope = 'unknown' | 'token' | 'account';
 export type Aggregation = 'excluded' | 'independent' | 'shared';
@@ -37,6 +39,7 @@ export interface KeyView extends ApiKey {
   providerName: string; latest: Snapshot | null; lastTask: RefreshTask | null; stale: boolean; low: boolean;
 }
 export interface Settings {
+  host: HostSettings;
   refreshMinutes: number; defaultThreshold: string; failureThreshold: number;
   reminderHours: number; snapshotDays: number; taskDays: number;
   dailyEnabled: boolean; dailyTime: string; timezone: string;
@@ -52,7 +55,7 @@ export interface ChannelStatus {
 }
 export interface NotificationEvent {
   id: string; keyId: string | null; kind: string; text: string; createdAt: string;
-  state: 'pending' | 'sent' | 'unconfirmed' | 'failed' | 'skipped'; attempts: number; nextAt: string;
+  state: 'pending' | 'sent' | 'unconfirmed' | 'failed' | 'skipped' | 'cancelled'; attempts: number; nextAt: string;
 }
 export const adapterNames: Record<AdapterType, string> = {
   'openai-billing': 'OpenAI Billing', 'newapi-cx': 'New API · CX', 'newapi-usage': 'New API · Token Usage',
@@ -79,6 +82,7 @@ export function parseLogin(secret: string): { username: string; password: string
   return split < 1 || split === secret.length - 1 ? null : { username: secret.slice(0, split), password: secret.slice(split + 1) };
 }
 export const defaultSettings: Settings = {
+  host: { enabled: true, disk: 85, memory: 90, cpu: 90, consecutive: 3 },
   refreshMinutes: 15, defaultThreshold: '20', failureThreshold: 3, reminderHours: 12,
   snapshotDays: 180, taskDays: 30, dailyEnabled: false, dailyTime: '18:00', timezone: 'Asia/Shanghai',
 };

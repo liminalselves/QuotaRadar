@@ -117,6 +117,15 @@ button.stat-card:disabled { opacity: 1; cursor: default; }
 .padded-panel { padding: 0 20px 20px; }
 .padded-panel > .panel-heading { padding-left: 0; padding-right: 0; }
 .panel-empty-note { padding: 0 20px 20px; font-size: 13px; color: var(--muted-foreground); }
+.host-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); gap: 18px 28px; }
+.host-metrics dt { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-weight: 600; }
+.host-fields input[type="number"] { min-height: 44px; }
+.host-metrics dt strong { margin-left: auto; font-size: 18px; font-variant-numeric: tabular-nums; }
+.host-metrics dd { color: var(--muted-foreground); font-size: 12px; }
+.host-metrics .usage-bar { max-width: none; height: 5px; margin: 8px 0; }
+.host-metrics .usage-bar.alarm i { background: var(--destructive); }
+.host-note { font-size: 12px; margin-top: 14px; }
+.host-note a { text-decoration: underline; text-underline-offset: 3px; }
 .overview-grid { display: grid; grid-template-columns: 1.6fr 1fr; gap: 18px; }
 .overview-grid > .panel { margin-bottom: 18px; }
 .chart { height: 260px; padding: 0 12px 12px 4px; font-variant-numeric: tabular-nums; }

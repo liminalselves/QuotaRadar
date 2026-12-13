@@ -72,7 +72,7 @@ export function createApp(store: Store, refresh: RefreshService, platforms: Mess
   });
   app.delete('/api/auth', async (_request, reply) => { reply.header('Set-Cookie', 'qr_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0'); return { ok: true }; });
   app.get('/api/state', async () => ({ providers: store.providers(), keys: store.views(), totals: store.totals(), tasks: store.tasks(),
-    settings: store.settings(), notifications: store.notifications(), channels: [store.channel('telegram'), store.channel('qq')], statuses: platforms.status }));
+    settings: store.settings(), host: scheduler.host.status(), notifications: store.notifications(), channels: [store.channel('telegram'), store.channel('qq')], statuses: platforms.status }));
   app.post('/api/providers', async request => store.saveProvider(providerSchema.parse(request.body)));
   app.put<{ Params: { id: string } }>('/api/providers/:id', async request => store.saveProvider(providerSchema.parse(request.body), request.params.id));
   app.get<{ Params: { id: string } }>('/api/providers/:id/impact', async request => store.impact(request.params.id));
@@ -115,7 +115,14 @@ export function createApp(store: Store, refresh: RefreshService, platforms: Mess
     const ids = input.ids ?? store.keys().filter(k => !input.providerId || k.providerId === input.providerId).map(k => k.id);
     return refresh.start(ids, 'web');
   });
-  app.put('/api/settings', async request => { const value = settingsSchema.parse(request.body); store.setValue('settings', value); return value; });
+  app.put('/api/settings', async request => {
+    const value = settingsSchema.parse(request.body);
+    store.transaction(() => {
+      scheduler.host.changeRules(store.settings().host, value.host);
+      store.setValue('settings', value);
+    });
+    return value;
+  });
   app.put('/api/channels', async request => {
     const input = channelSchema.parse(request.body);
     if (input.enabled && !(input.token ?? store.channelToken(input.platform))) throw new Error('启用前请填写平台 token');
@@ -160,7 +167,7 @@ export function createApp(store: Store, refresh: RefreshService, platforms: Mess
       // Platforms stop for the swap and stay disabled afterwards, so a restored bot never starts replying unexpectedly.
       await platforms.stop();
       try {
-        restoreBackup(store, content, password); driver.reset();
+        restoreBackup(store, content, password); driver.reset(); scheduler.host.reset();
         for (const platform of ['qq', 'telegram'] as const) store.saveChannel({ ...store.channel(platform), enabled: false });
       } finally { await platforms.configure(); }
       return { ok: true };

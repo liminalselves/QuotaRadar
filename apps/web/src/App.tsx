@@ -134,7 +134,7 @@ export function App() {
                 {status.error && <div className="inline-error">{status.error}</div>}
                 <ChannelForm key={JSON.stringify(channel)} channel={channel} save={input => saved('/channels', 'PUT', input)} /></Section>;
             })}</div>
-            <aside className="panel command-panel"><h2>聊天命令</h2><p>QQ 和 Telegram 通用。</p><dl>{[['/balance 或 额度', '查看余额'], ['/refresh 或 刷新额度', '立即查询并返回结果'], ['/low', '低额度和异常'], ['/status', '运行状态'], ['/help', '命令说明']].map(([command, label]) => <div key={command}><dt><code>{command}</code></dt><dd>{label}</dd></div>)}</dl><p className="form-note">命令后加别名或供应商名，只看匹配的 Key。</p></aside></div></>}
+            <aside className="panel command-panel"><h2>聊天命令</h2><p>QQ 和 Telegram 通用。</p><dl>{[['/balance 或 额度', '查看余额'], ['/refresh 或 刷新额度', '立即查询并返回结果'], ['/low', '低额度和异常'], ['/status', '服务状态与资源用量'], ['/server 或 服务器状态', '磁盘、内存、CPU 和运行时间'], ['/help', '命令说明']].map(([command, label]) => <div key={command}><dt><code>{command}</code></dt><dd>{label}</dd></div>)}</dl><p className="form-note">在 /balance、/refresh 或 /low 后加别名或供应商名，只看匹配的 Key。</p></aside></div></>}
         {page === 'settings' && <><header className="page-heading"><h1>设置</h1></header><div className="settings-layout"><div>
           <Section title="巡检与提醒" className="padded-panel"><SettingsForm key={JSON.stringify(data.settings)} settings={data.settings} save={input => saved('/settings', 'PUT', input)} /></Section>
           <Section title="备份" className="padded-panel"><BackupPanel restored={async () => { await invalidate(); notify('已恢复，消息平台已停用'); }} /></Section></div>

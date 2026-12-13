@@ -5,6 +5,7 @@ import { adapterNames, defaultQuotaPaths, providerDefaults, usesLogin } from '..
 import { Button, Check, Field, Badge, SecretInput, Switch } from './ui.tsx';
 import type { Tone } from './ui.tsx';
 import { api } from '../api.ts';
+import { hostIntervalSeconds, hostLabels, hostMetrics } from '../../../../packages/shared/host.ts';
 import { CheckCircle2, FileDown, Upload, Send } from 'lucide-react';
 function useSubmit() {
   const [busy, setBusy] = useState(false), [error, setError] = useState('');
@@ -164,6 +165,13 @@ export function SettingsForm({ settings, save }: { settings: Settings; save: (in
       <Field label="连续失败几次后提醒"><input type="number" min={1} max={20} required value={value.failureThreshold} onChange={e => patch({ failureThreshold: Number(e.target.value) })} /></Field>
       <Field label="异常重复提醒（小时）" hint="低额度只提醒一次，恢复后再跌破才会再提醒。"><input type="number" min={1} max={168} required value={value.reminderHours} onChange={e => patch({ reminderHours: Number(e.target.value) })} /></Field>
     </div>
+    <h3 className="form-section">服务器</h3>
+    <Switch label="服务器告警" hint={`每 ${hostIntervalSeconds} 秒采样。关闭后仍可在概览和聊天中查询。`} checked={value.host.enabled} onChange={enabled => patch({ host: { ...value.host, enabled } })} />
+    {value.host.enabled && <><div className="form-grid host-fields">
+      {hostMetrics.map(id => <Field key={id} label={`${hostLabels[id]}使用率阈值（%）`}><input type="number" min={1} max={100} required value={value.host[id] || ''} onChange={e => patch({ host: { ...value.host, [id]: Number(e.target.value) } })} /></Field>)}
+      <Field label="连续采样次数"><input type="number" min={1} max={10} required value={value.host.consecutive || ''} onChange={e => patch({ host: { ...value.host, consecutive: Number(e.target.value) } })} /></Field>
+    </div><p className="form-note">连续达到阈值时告警，连续低于阈值时通知恢复。持续超限按上方的重复提醒间隔发送。</p></>}
+    <h3 className="form-section">日报</h3>
     <Switch label="每日摘要" hint="每天定时把所有 Key 的余额发到通知目标。" checked={value.dailyEnabled} onChange={v => patch({ dailyEnabled: v })} />
     {value.dailyEnabled && <div className="form-grid"><Field label="发送时间"><input type="time" required value={value.dailyTime} onChange={e => patch({ dailyTime: e.target.value })} /></Field>
       <Field label="时区"><input required list="timezones" value={value.timezone} onChange={e => patch({ timezone: e.target.value })} placeholder="Asia/Shanghai" /></Field></div>}

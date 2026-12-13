@@ -20,6 +20,44 @@ function context() {
   return { store, platforms, scheduler, close: async () => { await scheduler.stop(); await platforms.stop(); await refresh.close(); store.close(); } };
 }
 
+test('服务器告警自动投递到 QQ 私聊和 Telegram 群，消息包含实际读数与阈值', { timeout: 10000 }, async () => {
+  const c = context(), messages: string[] = [];
+  const qq = new WebSocketServer({ host: '127.0.0.1', port: 0 });
+  await new Promise<void>(resolve => qq.once('listening', resolve));
+  const connected = new Promise<void>(ready => qq.on('connection', socket => {
+    socket.on('message', raw => {
+      const action = JSON.parse(raw.toString());
+      if (action.action === 'get_status') ready();
+      else messages.push(`qq:${action.params.user_id}:${action.params.message[0].data.text}`);
+      socket.send(JSON.stringify({ echo: action.echo, retcode: 0, data: { online: true, message_id: 1 } }));
+    });
+  }));
+  const tg = createServer((request, response) => {
+    let body = '';
+    request.on('data', chunk => { body += chunk; });
+    request.on('end', () => {
+      const message = JSON.parse(body); messages.push(`tg:${message.chat_id}:${message.text}`);
+      response.setHeader('Content-Type', 'application/json'); response.end(JSON.stringify({ ok: true, result: { message_id: 1 } }));
+    });
+  });
+  await new Promise<void>(resolve => tg.listen(0, '127.0.0.1', resolve));
+  try {
+    c.store.saveChannel({ ...channelDefaults('qq'), enabled: true, token: 'fixture-only', endpoint: `ws://127.0.0.1:${(qq.address() as { port: number }).port}/`, targets: [{ kind: 'private', id: '1' }] });
+    await c.platforms.configure(); await connected;
+    c.store.saveChannel({ ...channelDefaults('telegram'), enabled: true, targets: [{ kind: 'group', id: '-2' }] });
+    c.platforms.bot = new Bot('100001:fixture-only', { client: { apiRoot: `http://127.0.0.1:${(tg.address() as { port: number }).port}` } });
+    const settings = c.store.settings(); c.store.setValue('settings', { ...settings, host: { ...settings.host, consecutive: 1 } });
+    c.scheduler.host.probe = () => ({ disk: { percent: 91, available: 9, total: 100 }, memory: null, cpu: null, cores: null, uptimeSeconds: 10 });
+    await c.scheduler.tick(); await c.scheduler.tick();
+    assert.equal(messages.length, 2); assert.match(messages.find(m => m.startsWith('tg:'))!, /^tg:-2:服务器磁盘告警 · 91%（阈值 85%）/);
+    assert.match(messages.find(m => m.startsWith('qq:'))!, /^qq:1:服务器磁盘告警 · 91%（阈值 85%）/);
+    assert.equal(c.store.notifications()[0].state, 'sent');
+  } finally {
+    await c.close(); for (const socket of qq.clients) socket.terminate(); tg.closeAllConnections();
+    await Promise.all([new Promise<void>(resolve => qq.close(() => resolve())), new Promise<void>(resolve => tg.close(() => resolve()))]);
+  }
+});
+
 for (const mode of ['partial', 'unconfirmed'] as const) {
   test(`QQ 通知实际 WebSocket：${mode === 'partial' ? '长消息从失败段继续' : '发出后断线不自动重发'}`, { timeout: 15000 }, async () => {
     const server = new WebSocketServer({ host: '127.0.0.1', port: 0 });

@@ -5,6 +5,7 @@ z.config(z.locales.zhCN());
 export const fieldLabels: Record<string, string> = {
   name: '名称', baseUrl: '站点 URL', adapter: '查询类型', unit: '显示单位', unitsPerDollar: '单位换算', timeoutMs: '请求超时', windowDays: '查询窗口',
   paths: '查询路径', headers: '附加请求头', providerId: '所属供应商', secret: 'API Key', tags: '标签', threshold: '低额度阈值', balanceGroup: '共享余额组',
+  host: '服务器提醒', disk: '磁盘阈值', memory: '内存阈值', cpu: 'CPU 阈值', consecutive: '连续超限次数', enabled: '启用',
   refreshMinutes: '自动刷新间隔', defaultThreshold: '默认低额度阈值', failureThreshold: '失败提醒次数', reminderHours: '重复提醒间隔',
   snapshotDays: '采样历史保留', taskDays: '记录保留', dailyTime: '日报时间', timezone: '时区', endpoint: '连接地址', token: 'token',
   allowedUsers: '允许的个人 ID', allowedGroups: '允许的群 ID', targets: '通知目标', password: '口令', rows: '导入内容',
@@ -26,7 +27,9 @@ export const keySchema = z.object({
   enabled: z.boolean(), tags: z.array(z.string().trim().min(1).max(30)).max(20), threshold: amount.nullable(),
   aggregation: z.enum(['excluded', 'independent', 'shared']), balanceGroup: z.string().trim().max(100),
 }).refine(k => k.aggregation !== 'shared' || k.balanceGroup.length > 0, '共享余额必须填写分组名');
+const percent = z.number().int().min(1).max(100);
 export const settingsSchema = z.object({
+  host: z.object({ enabled: z.boolean(), disk: percent, memory: percent, cpu: percent, consecutive: z.number().int().min(1).max(10) }),
   refreshMinutes: z.number().int().min(1).max(1440), defaultThreshold: amount, failureThreshold: z.number().int().min(1).max(20),
   reminderHours: z.number().min(1).max(168), snapshotDays: z.number().int().min(1).max(3650), taskDays: z.number().int().min(1).max(365),
   dailyEnabled: z.boolean(), dailyTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),

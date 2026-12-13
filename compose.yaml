@@ -9,6 +9,7 @@ services:
       HOST: 0.0.0.0
       PORT: 3210
       QR_DATA_DIR: /app/data
+      QR_DISK_PATH: ${QR_DISK_PATH:-/app/data}
       QR_SNOWLUMA_API_URL: http://snowluma:5099/
       QR_SNOWLUMA_DESKTOP_URL: http://snowluma:6081/
       QR_MANAGED_SNOWLUMA: "1"

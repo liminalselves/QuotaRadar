@@ -6,7 +6,8 @@ import type { KeyView, NotificationEvent, RefreshTask } from '../../../../packag
 import { formatAmount } from '../../../../packages/shared/amount.ts';
 import type { AppState, History } from '../api.ts';
 import { api, dateTime, relativeTime } from '../api.ts';
-import { Badge, Button, Empty, Segmented } from './ui.tsx';
+import { Badge, Button, Empty, Section, Segmented } from './ui.tsx';
+import { formatUptime, formatUsage, hostDetail, hostLabels, hostMetrics, hostState, usage } from '../../../../packages/shared/host.ts';
 import type { Tone } from './ui.tsx';
 
 export function keyState(item: KeyView): { label: string; tone: Tone; attention: boolean } {
@@ -44,7 +45,7 @@ export function Delta({ item }: { item: KeyView }) {
 }
 export const notificationLabels: Record<NotificationEvent['state'], { label: string; tone: Tone }> = {
   sent: { label: '已发送', tone: 'green' }, unconfirmed: { label: '已提交', tone: 'green' }, pending: { label: '等待发送', tone: 'neutral' },
-  failed: { label: '发送失败', tone: 'red' }, skipped: { label: '无通知目标', tone: 'neutral' },
+  failed: { label: '发送失败', tone: 'red' }, skipped: { label: '无通知目标', tone: 'neutral' }, cancelled: { label: '已取消', tone: 'neutral' },
 };
 export function HistoryChart({ keyId, refreshMinutes }: { keyId: string; refreshMinutes: number }) {
   const history = useQuery({ queryKey: ['history', keyId, 0], queryFn: () => api<History>(`/keys/${keyId}/history?page=0`), refetchInterval: 10000, enabled: Boolean(keyId) });
@@ -73,15 +74,32 @@ export function HistoryChart({ keyId, refreshMinutes }: { keyId: string; refresh
     {segments.map(segment => <Line key={segment} dataKey={`balance_${segment}`} type="monotone" stroke="var(--primary)" strokeWidth={2} dot={finite.length < 15 ? { r: 3, fill: 'var(--primary)' } : false} activeDot={{ r: 5 }} connectNulls={false} isAnimationActive={false} />)}
   </LineChart></ResponsiveContainer></div>;
 }
+function HostPanel({ data }: { data: AppState }) {
+  const { host, settings, channels } = data, rules = settings.host;
+  const hasTargets = channels.some(c => c.enabled && c.targets.length);
+  return <Section className="padded-panel" title="服务器状态" description={host ? `采样于 ${dateTime(host.sampledAt)} · 已运行 ${formatUptime(host.uptimeSeconds)}` : '正在采样…'}
+    actions={host?.stale ? <Badge tone="amber">采样已过期</Badge> : !rules.enabled ? <Badge>告警已关闭</Badge> : null}>
+    {host && <dl className="host-metrics">{hostMetrics.map(id => {
+      const value = usage(host, id), state = hostState(host, rules, id), detail = hostDetail(host, id);
+      const alarm = host.active.includes(id) && (value === null || value >= rules[id]);
+      return <div key={id}>
+        <dt>{hostLabels[id]}{state && <Badge tone={alarm ? 'red' : 'amber'}>{state}</Badge>}<strong>{formatUsage(value)}</strong></dt>
+        <dd><span aria-hidden="true" className={`usage-bar ${alarm ? 'alarm' : state ? 'usage-low' : ''}`}>{value !== null && <i style={{ width: `${value}%` }} />}</span>
+          <span>{detail && `${detail} · `}阈值 {rules[id]}%</span></dd>
+      </div>;
+    })}</dl>}
+    {rules.enabled && !hasTargets && <p className="host-note warning-text">告警只记录在本站。要接收推送，请在<a href="#channels">消息</a>中启用平台并填写通知目标。</p>}
+  </Section>;
+}
 export function Overview({ data, addProvider, openKey, showAttention }: { data: AppState; addProvider: () => void; openKey: (key: KeyView) => void; showAttention: () => void }) {
   const [selected, setSelected] = useState('');
   const enabled = data.keys.filter(k => k.enabled);
   const attention = enabled.filter(k => keyState(k).attention);
   const chartKey = data.keys.find(k => k.id === selected) ?? data.keys.find(k => k.latest && !k.latest.unlimited) ?? data.keys[0];
   const last = data.keys.map(k => k.latest?.sampledAt).filter((t): t is string => Boolean(t)).sort().at(-1);
-  if (!data.providers.length) return <section className="panel onboarding"><h2>开始追踪你的 AI 额度</h2><p>先添加一个供应商，再把 Key 放进去。之后会自动巡检、记录变化，并通过 QQ 或 Telegram 提醒你。</p>
-    <ol className="onboarding-steps"><li>添加供应商</li><li>添加或批量导入 Key</li><li>可选：连接消息平台</li></ol><Button onClick={addProvider}>添加第一个供应商</Button></section>;
   return <>
+    {!data.providers.length ? <section className="panel onboarding"><h2>开始追踪你的 AI 额度</h2><p>先添加一个供应商，再把 Key 放进去。之后会自动巡检、记录变化，并通过 QQ 或 Telegram 提醒你。</p>
+      <ol className="onboarding-steps"><li>添加供应商</li><li>添加或批量导入 Key</li><li>可选：连接消息平台</li></ol><Button onClick={addProvider}>添加第一个供应商</Button></section> :
     <div className="stats-grid">
       <div className="stat-card stat-primary"><span className="stat-label"><Wallet size={16} />确认剩余额度</span>
         <div className="stat-value">{data.totals.length ? data.totals.map(t => <span key={t.unit}>{formatAmount(t.remaining, t.unit)}</span>) : '—'}</div>
@@ -92,15 +110,16 @@ export function Overview({ data, addProvider, openKey, showAttention }: { data: 
       <div className="stat-card"><span className="stat-label"><Clock3 size={16} />自动巡检</span>
         <div className="stat-value">{data.settings.refreshMinutes}<span className="stat-denominator">分钟一次</span></div>
         <span className="stat-note">最近采样 {relativeTime(last)}</span></div>
-    </div>
-    <div className="overview-grid">
+    </div>}
+    <HostPanel data={data} />
+    {data.providers.length > 0 && <div className="overview-grid">
       <section className="panel"><div className="panel-heading"><div><h2>额度变化</h2></div>
         {data.keys.length > 1 && <select aria-label="选择 Key" value={chartKey?.id ?? ''} onChange={e => setSelected(e.target.value)}>{data.keys.map(k => <option key={k.id} value={k.id}>{k.providerName} / {k.name}</option>)}</select>}</div>
         <HistoryChart keyId={chartKey?.id ?? ''} refreshMinutes={data.settings.refreshMinutes} /></section>
       <section className="panel"><div className="panel-heading"><div><h2>需要关注</h2></div>{attention.length > 0 && <Badge tone="amber">{attention.length}</Badge>}</div>
         {attention.length ? <div className="attention-list">{attention.slice(0, 6).map(k => <button key={k.id} onClick={() => openKey(k)}><span><strong>{k.name}</strong><small>{k.providerName}</small></span><span className="attention-right"><Balance item={k} /><KeyStatus item={k} /></span></button>)}</div>
           : <div className="all-good"><CheckCircle2 size={22} /><span>一切正常</span><small>低额度、查询失败和过期会显示在这里</small></div>}</section>
-    </div>
+    </div>}
     <section className="panel"><div className="panel-heading"><div><h2>最近通知</h2></div></div>
       {data.notifications.length ? <div className="notification-list">{data.notifications.slice(0, 5).map(event => <div key={event.id}><span><strong>{event.text.split('\n')[0]}</strong><small>{relativeTime(event.createdAt)}</small></span><Badge tone={notificationLabels[event.state].tone}>{notificationLabels[event.state].label}</Badge></div>)}</div>
         : <p className="panel-empty-note">还没有通知。在「消息」页设置提醒目标后，低额度提醒和日报会发到聊天里。</p>}</section>

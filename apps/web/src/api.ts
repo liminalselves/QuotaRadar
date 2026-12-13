@@ -1,5 +1,7 @@
 import type { Channel, ChannelStatus, KeyView, NotificationEvent, Provider, RefreshTask, Settings, Snapshot } from '../../../packages/shared/types.ts';
+import type { HostStatus } from '../../../packages/shared/host.ts';
 export interface AppState {
+  host: HostStatus | null;
   providers: Provider[]; keys: KeyView[]; settings: Settings; channels: Channel[];
   statuses: Record<'qq' | 'telegram', ChannelStatus>; tasks: RefreshTask[]; notifications: NotificationEvent[];
   totals: { unit: string; remaining: string; count: number }[];

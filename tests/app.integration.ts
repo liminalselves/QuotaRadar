@@ -110,6 +110,27 @@ test('新增、导入、替换凭据和重新启用的 Key 立即查询，改名
     await refresh.wait([id]); assert.equal(store.history(id).length, 1);
   } finally { await context.close(); }
 });
+test('服务器配置校验、保存和关闭：仅重置更改的规则，概览不暴露磁盘路径', async () => {
+  const context = setup(); const { app, store, scheduler } = context;
+  try {
+    store.setValue('settings', { refreshMinutes: 37 });
+    const settings = (await app.inject('/api/state')).json().settings;
+    assert.equal(settings.refreshMinutes, 37); assert.equal(settings.host.disk, 85);
+    const save = (patch: object) => app.inject({ method: 'PUT', url: '/api/settings', payload: { ...settings, host: { ...settings.host, consecutive: 1, ...patch } } });
+    for (const input of [{ disk: 101 }, { memory: -1 }, { cpu: 0.5 }, { consecutive: 0 }, { enabled: 'yes' }]) assert.equal((await save(input)).statusCode, 400);
+    assert.equal((await save({})).statusCode, 200);
+    scheduler.host.probe = () => ({ disk: { percent: 95, available: 5, total: 100 }, memory: null, cpu: 92, cores: 2, uptimeSeconds: 10 });
+    scheduler.checkHost();
+    const state = (await app.inject('/api/state')).json();
+    assert.deepEqual(state.host.active, ['disk', 'cpu']); assert.equal(state.host.disk.path, undefined); assert.equal(state.host.memory, null);
+    assert.equal((await save({ disk: 99 })).statusCode, 200);
+    assert.deepEqual(scheduler.host.status()?.active, ['cpu']); assert.deepEqual(store.pendingNotifications().map(n => n.kind), ['host:cpu']);
+    assert.equal((await save({ enabled: false })).statusCode, 200);
+    assert.deepEqual(store.pendingNotifications(), []); assert.deepEqual(scheduler.host.status()?.active, []);
+    assert.equal((await app.inject('/api/state')).json().host.cpu, 92);
+    assert.equal(store.notifications().length, 2); assert.ok(store.notifications().every(n => n.state === 'cancelled'));
+  } finally { await context.close(); }
+});
 test('启用平台时也可直接恢复备份，恢复后平台保持停用', async () => {
   const context = setup(); const { app, store } = context;
   try {

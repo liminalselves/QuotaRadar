@@ -36,7 +36,7 @@ export class Store {
   setValue(id: string, data: unknown): void {
     this.db.prepare('INSERT INTO kv VALUES(?,?) ON CONFLICT(id) DO UPDATE SET body=excluded.body').run(id, JSON.stringify(data));
   }
-  settings(): Settings { return this.getValue('settings', defaultSettings); }
+  settings(): Settings { return { ...defaultSettings, ...this.getValue<Partial<Settings>>('settings', {}) }; }
   providers(): Provider[] { return rows(this.db.prepare('SELECT body FROM providers ORDER BY rowid').all()); }
   provider(id: string): Provider | null { return read(this.db.prepare('SELECT body FROM providers WHERE id=?').get(id)); }
   saveProvider(input: ProviderInput, id?: string): Provider {
@@ -156,6 +156,13 @@ export class Store {
   notifications(): NotificationEvent[] { return rows(this.db.prepare('SELECT body FROM notifications ORDER BY rowid DESC LIMIT 100').all()); }
   pendingNotifications(): NotificationEvent[] {
     return rows(this.db.prepare(`SELECT body FROM notifications WHERE json_extract(body,'$.state')='pending' ORDER BY rowid LIMIT 100`).all());
+  }
+  isPending(id: string): boolean {
+    return Boolean(this.db.prepare(`SELECT 1 FROM notifications WHERE id=? AND json_extract(body,'$.state')='pending'`).get(id));
+  }
+  cancelPending(kind: string): void {
+    this.db.prepare(`UPDATE notifications SET body=json_set(body,'$.state','cancelled')
+      WHERE json_extract(body,'$.kind')=? AND json_extract(body,'$.state')='pending'`).run(kind);
   }
   saveNotification(event: NotificationEvent): void {
     this.db.prepare('INSERT INTO notifications VALUES(?,?) ON CONFLICT(id) DO UPDATE SET body=excluded.body').run(event.id, JSON.stringify(event));

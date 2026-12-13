@@ -3,6 +3,8 @@ import type { KeyView } from '../../../../packages/shared/types.ts';
 import { Store } from '../infrastructure/store.ts';
 import { RefreshService } from './refresh.ts';
 import { DeliveryError } from './delivery.ts';
+import { HostMonitor } from './host.ts';
+import { formatUptime, formatUsage, hostDetail, hostLabels, hostMetrics, hostState, usage } from '../../../../packages/shared/host.ts';
 export interface Incoming {
   platform: 'qq' | 'telegram'; userId: string; groupId?: string; text: string; botUsername?: string;
 }
@@ -23,25 +25,40 @@ export function splitMessage(text: string, max = 3000): string[] {
   if (current) output.push(current); return output;
 }
 export class Commands {
-  store: Store; refresh: RefreshService;
-  constructor(store: Store, refresh: RefreshService) { this.store = store; this.refresh = refresh; }
+  store: Store; refresh: RefreshService; host: HostMonitor;
+  constructor(store: Store, refresh: RefreshService, host = new HostMonitor(store)) { this.store = store; this.refresh = refresh; this.host = host; }
+  hostReport(detailed = false): string {
+    const status = this.host.status(), rules = this.store.settings().host;
+    if (!status) return '服务器：等待首次采样';
+    const lines = hostMetrics.map(id => {
+      const value = usage(status, id), detail = hostDetail(status, id);
+      const state = hostState(status, rules, id);
+      const label = `${hostLabels[id]} ${formatUsage(value)}${state ? `（${state}）` : ''}`;
+      return detailed ? `${label} · 阈值 ${rules[id]}%${detail ? `\n${detail}` : ''}` : label;
+    });
+    const stale = status.stale ? '（采样已过期）' : '';
+    if (!detailed) return `服务器${stale}：${lines.join(' · ')}${rules.enabled ? '' : '（提醒已关闭）'}`;
+    return `服务器状态${stale} · ${this.time(status.sampledAt)}\n已运行 ${formatUptime(status.uptimeSeconds)}\n${lines.join('\n')}\n`
+      + (rules.enabled ? `连续 ${rules.consecutive} 次达到阈值或恢复时提醒` : '服务器提醒已关闭');
+  }
   async handle(message: Incoming, reply: (text: string) => Promise<void>): Promise<void> {
     if (!allowed(this.store, message)) return;
-    const match = message.text.trim().match(/^(\/balance|\/refresh|\/low|\/status|\/help|刷新额度|额度)(?:@([\w_]+))?(?:\s+(.+))?$/i);
+    const match = message.text.trim().match(/^(\/balance|\/refresh|\/low|\/status|\/server|\/help|刷新额度|额度|服务器状态)(?:@([\w_]+))?(?:\s+(.+))?$/i);
     if (!match || (match[2] && match[2].toLowerCase() !== message.botUsername?.toLowerCase())) return;
-    const command = ({ '额度': '/balance', '刷新额度': '/refresh' } as Record<string, string>)[match[1]] ?? match[1].toLowerCase();
+    const command = ({ '额度': '/balance', '刷新额度': '/refresh', '服务器状态': '/server' } as Record<string, string>)[match[1]] ?? match[1].toLowerCase();
     // A slow or unconfirmed reply must not abort the command; the final result is still worth sending.
     const send = async (text: string) => {
       for (const part of splitMessage(text)) {
         try { await reply(part); } catch (error) { if (!(error instanceof DeliveryError && error.unconfirmed)) throw error; }
       }
     };
-    if (command === '/help') return send('/balance 或「额度」[别名或供应商] 查看快照\n/refresh 或「刷新额度」[别名或供应商或 all] 实时刷新\n/low 低额度与异常\n/status 服务状态\n完整 Key 只在管理台设置');
+    if (command === '/help') return send('/balance 或「额度」[别名或供应商] 查看快照\n/refresh 或「刷新额度」[别名或供应商或 all] 实时刷新\n/low 低额度与异常\n/status 服务状态与资源用量\n/server 或「服务器状态」磁盘、内存、CPU 和运行时间\n完整 Key 只在管理台设置');
+    if (command === '/server') return send(this.hostReport(true));
     if (command === '/status') {
       const views = this.store.views(), enabled = views.filter(k => k.enabled && this.store.provider(k.providerId)?.enabled);
       const failed = enabled.filter(k => k.lastTask?.state === 'failed').length, low = enabled.filter(k => k.low).length;
       const last = views.map(k => k.latest?.sampledAt).filter((t): t is string => Boolean(t)).sort().at(-1);
-      return send(`QuotaRadar 正在运行\n供应商 ${this.store.providers().length}，Key ${enabled.length}/${views.length} 启用\n低额度 ${low}，查询失败 ${failed}，查询中 ${this.refresh.pending.size}\n最近采样：${last ? this.time(last) : '尚无'}`);
+      return send(`QuotaRadar 正在运行\n供应商 ${this.store.providers().length}，Key ${enabled.length}/${views.length} 启用\n低额度 ${low}，查询失败 ${failed}，查询中 ${this.refresh.pending.size}\n最近采样：${last ? this.time(last) : '尚无'}\n${this.hostReport()}`);
     }
     const target = match[3]?.trim();
     let keys = this.store.views().filter(k => k.enabled && this.store.provider(k.providerId)?.enabled);

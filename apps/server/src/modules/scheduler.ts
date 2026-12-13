@@ -12,9 +12,18 @@ export class Scheduler {
   constructor(store: Store, refresh: RefreshService, commands: Commands, deliver: Scheduler['deliver']) {
     this.store = store; this.refresh = refresh; this.commands = commands; this.deliver = deliver;
   }
+  get host() { return this.commands.host; }
+  checkHost(): void {
+    this.host.check((kind, text) => this.event(null, kind, `${text}\n采样：${this.commands.time(new Date().toISOString())}`));
+  }
   start(): void {
     this.stopped = false;
-    this.timer = setInterval(() => { if (!this.stopped && !this.busy) { this.current = this.tick().catch(() => undefined); } }, 10000);
+    this.checkHost();
+    this.timer = setInterval(() => {
+      if (this.stopped) return;
+      const work = this.tick().catch(() => undefined);
+      if (!this.current) this.current = work.finally(() => { this.current = null; });
+    }, 10000);
     this.timer.unref();
   }
   async stop(): Promise<void> { this.stopped = true; clearInterval(this.timer); await this.current; }
@@ -23,7 +32,9 @@ export class Scheduler {
     this.store.saveNotification({ id: randomUUID(), keyId, kind, text, createdAt: now, state: 'pending', attempts: 0, nextAt: now });
   }
   async tick(): Promise<void> {
-    if (this.busy || this.refresh.paused) return;
+    if (this.refresh.paused) return;
+    this.checkHost();
+    if (this.busy) return;
     this.busy = true;
     try {
       const settings = this.store.settings(), now = Date.now();
@@ -82,12 +93,15 @@ export class Scheduler {
       return channel.enabled ? channel.targets.map(t => ({ ...t, platform })) : [];
     });
     for (const event of this.store.pendingNotifications()) {
-      if (Date.parse(event.nextAt) > Date.now()) continue;
+      // A recovery or settings change can supersede an alarm while delivery is in flight.
+      const cancelled = () => event.kind.startsWith('host:') && !this.store.isPending(event.id);
+      if (Date.parse(event.nextAt) > Date.now() || cancelled()) continue;
       if (!targets.length || (event.keyId && !this.store.key(event.keyId))) { this.store.saveNotification({ ...event, state: 'skipped' }); continue; }
       const delivered = this.store.getValue<string[]>(`delivered:${event.id}`, []);
       const parts = splitMessage(event.text), visited = new Set<string>();
       let failed = false, retry = false, retryAfterMs = 0, unconfirmed = false;
       for (const target of targets) {
+        if (cancelled()) break;
         const id = `${target.platform}:${target.kind}:${target.id}`;
         if (visited.has(id)) continue;
         visited.add(id);
@@ -111,6 +125,7 @@ export class Scheduler {
           this.store.setValue(`delivered:${event.id}`, delivered);
         }
       }
+      if (cancelled()) continue;
       const attempts = event.attempts + 1;
       this.store.saveNotification({ ...event, attempts, state: failed ? (retry && attempts < 3 ? 'pending' : 'failed') : unconfirmed ? 'unconfirmed' : 'sent', nextAt: new Date(Date.now() + Math.max(retryAfterMs, 60000 * attempts)).toISOString() });
     }
